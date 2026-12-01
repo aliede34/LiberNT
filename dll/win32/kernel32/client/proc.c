@@ -1012,16 +1012,53 @@ GetProcessAffinityMask(IN HANDLE hProcess,
         return FALSE;
     }
 
-    /* FIXME: the system mask is the one of the caller's processor group, not of the group the queried process is in */
-    Status = NtQuerySystemInformation(SystemBasicInformation, &SystemInfo, sizeof(SystemInfo), NULL);
-    if (!NT_SUCCESS(Status))
+    USHORT Group = 0;
+    ULONG GroupLength = 0;
+    DWORD InfoSize = 0;
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *Info = NULL;
+    DWORD_PTR SystemMask = 0;
+
+    Status = NtQueryInformationProcess(hProcess,
+                                       ProcessGroupInformation,
+                                       &Group,
+                                       sizeof(Group),
+                                       &GroupLength);
+    if (Status == STATUS_BUFFER_TOO_SMALL)
     {
-        BaseSetLastNTError(Status);
-        return FALSE;
+        *lpProcessAffinityMask = 0;
+        *lpSystemAffinityMask = 0;
+        return TRUE;
+    }
+
+    if (NT_SUCCESS(Status) && GroupLength == sizeof(Group))
+    {
+        GetLogicalProcessorInformationEx(RelationGroup, NULL, &InfoSize);
+        if (GetLastError() == ERROR_INSUFFICIENT_BUFFER && InfoSize != 0)
+        {
+            Info = HeapAlloc(GetProcessHeap(), 0, InfoSize);
+            if (Info && GetLogicalProcessorInformationEx(RelationGroup, Info, &InfoSize))
+            {
+                if (Group < Info->Group.ActiveGroupCount)
+                    SystemMask = Info->Group.GroupInfo[Group].ActiveProcessorMask;
+            }
+            if (Info)
+                HeapFree(GetProcessHeap(), 0, Info);
+        }
+    }
+
+    if (SystemMask == 0)
+    {
+        Status = NtQuerySystemInformation(SystemBasicInformation, &SystemInfo, sizeof(SystemInfo), NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            BaseSetLastNTError(Status);
+            return FALSE;
+        }
+        SystemMask = SystemInfo.ActiveProcessorsAffinityMask;
     }
 
     *lpProcessAffinityMask = ProcessInfo.AffinityMask;
-    *lpSystemAffinityMask = SystemInfo.ActiveProcessorsAffinityMask;
+    *lpSystemAffinityMask = SystemMask;
     return TRUE;
 }
 
@@ -2936,17 +2973,36 @@ BasepCreateUserProcess(IN HANDLE UserToken,
     ChildConsoleHandle = ProcessParameters->ConsoleHandle;
 
     if (!(CreationFlags & (DETACHED_PROCESS | CREATE_NEW_CONSOLE | CREATE_NO_WINDOW)) &&
-        !Extended->PseudoConsole &&
         !(StartupInfo->dwFlags & (STARTF_USESTDHANDLES | STARTF_USEHOTKEY | STARTF_SHELLPRIVATE)))
     {
         PRTL_USER_PROCESS_PARAMETERS Parent = NtCurrentPeb()->ProcessParameters;
 
-        ProcessParameters->StandardInput = Parent->StandardInput;
-        ProcessParameters->StandardOutput = Parent->StandardOutput;
-        ProcessParameters->StandardError = Parent->StandardError;
-        DuplicateStdHandles = !InheritHandles;
+        if (!Extended->PseudoConsole)
+        {
+            ProcessParameters->StandardInput = Parent->StandardInput;
+            ProcessParameters->StandardOutput = Parent->StandardOutput;
+            ProcessParameters->StandardError = Parent->StandardError;
+            DuplicateStdHandles = !InheritHandles;
+        }
+        else
+        {
+            if (Parent->StandardInput && (((ULONG_PTR)Parent->StandardInput & 0x3) != 0x3))
+            {
+                ProcessParameters->StandardInput = Parent->StandardInput;
+                DuplicateStdHandles = !InheritHandles;
+            }
+            if (Parent->StandardOutput && (((ULONG_PTR)Parent->StandardOutput & 0x3) != 0x3))
+            {
+                ProcessParameters->StandardOutput = Parent->StandardOutput;
+                DuplicateStdHandles = !InheritHandles;
+            }
+            if (Parent->StandardError && (((ULONG_PTR)Parent->StandardError & 0x3) != 0x3))
+            {
+                ProcessParameters->StandardError = Parent->StandardError;
+                DuplicateStdHandles = !InheritHandles;
+            }
+        }
     }
-    /* TODO: give a pseudo console child the parent's standard handles that are not console handles */
 
     if (!(CreationFlags & CREATE_NEW_PROCESS_GROUP) || (CreationFlags & CREATE_NEW_CONSOLE)) ProcessParameters->ConsoleFlags = NtCurrentPeb()->ProcessParameters->ConsoleFlags;
     else ProcessParameters->ConsoleFlags = 1;

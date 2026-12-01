@@ -2518,19 +2518,38 @@ NTSTATUS WINAPI wow64_NtGdiDdDDISetDodIndirectSwapchain(UINT *args)
 
 NTSTATUS WINAPI wow64_NtGdiDdDDICreateBundleObject(UINT *args)
 {
-    const D3DKMT_CREATEBUNDLEOBJECT32 *desc32 = get_ptr(&args);
+    D3DKMT_CREATEBUNDLEOBJECT32 *desc32 = get_ptr(&args);
     D3DKMT_CREATEBUNDLEOBJECT desc;
     struct object_attr64 attr;
+    struct object_attr64 obj_attrs[D3DKMT_MAX_OBJECTS_PER_HANDLE];
+    POBJECT_ATTRIBUTES attrs[D3DKMT_MAX_OBJECTS_PER_HANDLE];
+    const ULONG *attrs32;
+    NTSTATUS status;
+    UINT i;
 
     if (!desc32) return STATUS_INVALID_PARAMETER;
     desc.cObjects = desc32->cObjects;
     desc.phObjects = ULongToPtr(desc32->phObjects);
-    /* TODO: widen the per-object attribute array once bundle objects are created */
-    desc.ppObjectAttributes = ULongToPtr(desc32->ppObjectAttributes);
+    attrs32 = ULongToPtr(desc32->ppObjectAttributes);
+    if (attrs32 && desc32->cObjects)
+    {
+        if (desc32->cObjects > D3DKMT_MAX_OBJECTS_PER_HANDLE)
+            return STATUS_INVALID_PARAMETER;
+        for (i = 0; i < desc32->cObjects; i++)
+            attrs[i] = objattr_32to64(&obj_attrs[i], ULongToPtr(attrs32[i]));
+        desc.ppObjectAttributes = attrs;
+    }
+    else
+    {
+        desc.ppObjectAttributes = NULL;
+    }
     desc.pBundleObjectAttributes = objattr_32to64(&attr, ULongToPtr(desc32->pBundleObjectAttributes));
     desc.dwBundleDesiredAccess = desc32->dwBundleDesiredAccess;
     desc.hNtBundleHandle = NULL;
-    return NtGdiDdDDICreateBundleObject(&desc);
+    status = NtGdiDdDDICreateBundleObject(&desc);
+    if (NT_SUCCESS(status))
+        desc32->hNtBundleHandle = HandleToUlong(desc.hNtBundleHandle);
+    return status;
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIExtractBundleObject(UINT *args)

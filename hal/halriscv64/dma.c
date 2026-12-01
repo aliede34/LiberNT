@@ -829,12 +829,58 @@ static NTSTATUS NTAPI
 HalpRiscvBuildMdlFromScatterGatherList(PDMA_ADAPTER DmaAdapter, PSCATTER_GATHER_LIST ScatterGather,
                                        PMDL OriginalMdl, PMDL *TargetMdl)
 {
-    UNREFERENCED_PARAMETER(DmaAdapter);
-    UNREFERENCED_PARAMETER(ScatterGather);
-    UNREFERENCED_PARAMETER(OriginalMdl);
-    if (TargetMdl)
-        *TargetMdl = NULL;
-    return STATUS_NOT_SUPPORTED;
+    ULONG TotalLength = 0;
+    ULONG Index;
+    PVOID VirtualAddress;
+    PMDL Mdl;
+    PPFN_NUMBER PfnArray;
+    ULONG MdlPages;
+    ULONG PfnIndex = 0;
+
+    if (!DmaAdapter || !ScatterGather || !OriginalMdl || !TargetMdl)
+        return STATUS_INVALID_PARAMETER;
+    *TargetMdl = NULL;
+    if (ScatterGather->NumberOfElements == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    for (Index = 0; Index < ScatterGather->NumberOfElements; ++Index)
+    {
+        ULONG ElemLen = ScatterGather->Elements[Index].Length;
+
+        if (ElemLen == 0 || TotalLength + ElemLen < TotalLength)
+            return STATUS_INVALID_PARAMETER;
+        TotalLength += ElemLen;
+    }
+
+    VirtualAddress = MmGetMdlVirtualAddress(OriginalMdl);
+    Mdl = IoAllocateMdl(VirtualAddress, TotalLength, FALSE, FALSE, NULL);
+    if (!Mdl)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    PfnArray = MmGetMdlPfnArray(Mdl);
+    MdlPages = ADDRESS_AND_SIZE_TO_SPAN_PAGES(VirtualAddress, TotalLength);
+
+    for (Index = 0; Index < ScatterGather->NumberOfElements; ++Index)
+    {
+        PHYSICAL_ADDRESS Addr = ScatterGather->Elements[Index].Address;
+        ULONG ElemLen = ScatterGather->Elements[Index].Length;
+        ULONG Offset = (ULONG)(Addr.QuadPart & (PAGE_SIZE - 1));
+        ULONG Pages = ADDRESS_AND_SIZE_TO_SPAN_PAGES((PVOID)(ULONG_PTR)Offset, ElemLen);
+        PFN_NUMBER Pfn = (PFN_NUMBER)(Addr.QuadPart >> PAGE_SHIFT);
+        ULONG Page;
+
+        if (PfnIndex + Pages > MdlPages)
+        {
+            IoFreeMdl(Mdl);
+            return STATUS_INVALID_PARAMETER;
+        }
+        for (Page = 0; Page < Pages; ++Page)
+            PfnArray[PfnIndex++] = Pfn + Page;
+    }
+
+    Mdl->MdlFlags |= MDL_PAGES_LOCKED;
+    *TargetMdl = Mdl;
+    return STATUS_SUCCESS;
 }
 
 static DMA_OPERATIONS HalpRiscvDmaOperations =

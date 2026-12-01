@@ -1855,10 +1855,20 @@ NTSTATUS WINAPI wow64_NtSetInformationProcess( UINT *args )
         else return STATUS_INVALID_PARAMETER;
 
     case ProcessInstrumentationCallback:   /* PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION */
-        if (len >= sizeof(ULONG))
+        if (len == sizeof(ULONG))
         {
-            FIXME( "ProcessInstrumentationCallback stub\n" );
-            return STATUS_SUCCESS;
+            PVOID callback = UlongToPtr( *(ULONG *)ptr );
+            return NtSetInformationProcess( handle, class, &callback, sizeof(callback) );
+        }
+        else if (len == sizeof(PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION32))
+        {
+            PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION32 *info32 = ptr;
+            PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION info;
+
+            info.Version = info32->Version;
+            info.Reserved = info32->Reserved;
+            info.Callback = UlongToPtr( info32->Callback );
+            return NtSetInformationProcess( handle, class, &info, sizeof(info) );
         }
         else return STATUS_INFO_LENGTH_MISMATCH;
 

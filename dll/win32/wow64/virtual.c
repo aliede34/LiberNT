@@ -682,6 +682,27 @@ NTSTATUS WINAPI wow64_NtQueryVirtualMemory( UINT *args )
         break;
     }
 
+    case MemoryWorkingSetInformation:
+    {
+        ULONG *info32 = ptr;
+        ULONG_PTR *info;
+        ULONG i, count = len / sizeof(*info32);
+
+        if (len < 2 * sizeof(*info32)) return STATUS_INFO_LENGTH_MISMATCH;
+
+        info = Wow64AllocateTemp( count * sizeof(*info) );
+        status = NtQueryVirtualMemory( handle, addr, class, info, count * sizeof(*info), &res_len );
+        if (!status || status == STATUS_INFO_LENGTH_MISMATCH)
+        {
+            ULONG entries = min( info[0], count - 1 );
+
+            info32[0] = info[0];
+            for (i = 0; i < entries; i++) info32[i + 1] = info[i + 1];
+            res_len = (entries + 1) * sizeof(*info32);
+        }
+        break;
+    }
+
 #ifndef __REACTOS__
     case MemoryWineLoadUnixLibWow64:
     case MemoryWineLoadUnixLibByNameWow64:

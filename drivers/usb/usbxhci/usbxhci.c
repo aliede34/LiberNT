@@ -755,8 +755,6 @@ static VOID XHCI_DrainDeferredTransferCompletions(PXHCI_EXTENSION Extension);
 static VOID XHCI_FlushDeferredCompletionsForSlot(PXHCI_EXTENSION Extension, UCHAR SlotId);
 static VOID XHCI_CompleteDeferredTransfer(PXHCI_EXTENSION Extension, PXHCI_TRANSFER Transfer,
                                           USBD_STATUS TransferStatus);
-static VOID XHCI_CompleteDeferredTransferLocked(PXHCI_EXTENSION Extension, PXHCI_TRANSFER Transfer,
-                                                USBD_STATUS TransferStatus);
 static VOID NTAPI XHCI_DeferredDrainDpc(PKDPC Dpc,
                                         PVOID DeferredContext,
                                         PVOID SystemArg1,
@@ -7185,16 +7183,22 @@ XHCI_FinalizeDisableSlot(
 
     if (Ep0)
     {
+        PXHCI_TRANSFER Stalled = NULL;
+        USBD_STATUS StalledStatus = USBD_STATUS_SUCCESS;
+
         KeAcquireSpinLock(&Extension->DeferredTransferLock, &ListIrql);
         if (Ep0->StalledEp0Transfer)
         {
-            PXHCI_TRANSFER Stalled = Ep0->StalledEp0Transfer;
+            Stalled = Ep0->StalledEp0Transfer;
 
             ASSERT(Ep0->DefaultControl && Ep0->Ep0StallResetHeld);
             Ep0->StalledEp0Transfer = NULL;
-            XHCI_CompleteDeferredTransferLocked(Extension, Stalled, Stalled->UsbdStatus);
+            StalledStatus = Stalled->UsbdStatus;
         }
         KeReleaseSpinLock(&Extension->DeferredTransferLock, ListIrql);
+
+        if (Stalled)
+            XHCI_CompleteDeferredTransfer(Extension, Stalled, StalledStatus);
     }
 
     /* Drain any stale deferred transfer completions for this slot */
@@ -7774,21 +7778,6 @@ XHCI_CompleteDeferredTransfer(
 
 static
 VOID
-XHCI_CompleteDeferredTransferLocked(
-    _Inout_ PXHCI_EXTENSION Extension,
-    _Inout_ PXHCI_TRANSFER Transfer,
-    _In_ USBD_STATUS TransferStatus)
-{
-    /* FIXME: callers here still invoke the usbport completion callback with
-     * DeferredTransferLock held; these are the cold cancel/flush/teardown paths.
-     * The hot drain path uses XHCI_CompleteDeferredTransfer with the lock
-     * released. */
-    ASSERT(XHCI_IsLockIrql());
-    XHCI_CompleteDeferredTransfer(Extension, Transfer, TransferStatus);
-}
-
-static
-VOID
 XHCI_FlushDeferredCompletionsForSlot(
     _Inout_ PXHCI_EXTENSION Extension,
     _In_ UCHAR SlotId)
@@ -7821,14 +7810,11 @@ XHCI_FlushDeferredCompletionsForSlot(
             }
         }
 
-        if (!Transfer)
-        {
-            KeReleaseSpinLock(&Extension->DeferredTransferLock, OldIrql);
-            break;
-        }
-
-        XHCI_CompleteDeferredTransferLocked(Extension, Transfer, TransferStatus);
         KeReleaseSpinLock(&Extension->DeferredTransferLock, OldIrql);
+        if (!Transfer)
+            break;
+
+        XHCI_CompleteDeferredTransfer(Extension, Transfer, TransferStatus);
     }
 }
 
@@ -14945,16 +14931,25 @@ XHCI_StopController(PVOID MiniPortExtension,
     InitializeListHead(&Extension->CommandContextList);
     KeReleaseSpinLock(&Extension->CommandLock, OldIrql);
 
-    KeAcquireSpinLock(&Extension->DeferredTransferLock, &OldIrql);
-    while (!IsListEmpty(&Extension->DeferredTransferList))
+    for (;;)
     {
-        PLIST_ENTRY Entry = RemoveHeadList(&Extension->DeferredTransferList);
-        PXHCI_TRANSFER Transfer = CONTAINING_RECORD(Entry, XHCI_TRANSFER, ListEntry);
+        PLIST_ENTRY Entry;
+        PXHCI_TRANSFER Transfer;
 
+        KeAcquireSpinLock(&Extension->DeferredTransferLock, &OldIrql);
+        if (IsListEmpty(&Extension->DeferredTransferList))
+        {
+            KeReleaseSpinLock(&Extension->DeferredTransferLock, OldIrql);
+            break;
+        }
+
+        Entry = RemoveHeadList(&Extension->DeferredTransferList);
+        Transfer = CONTAINING_RECORD(Entry, XHCI_TRANSFER, ListEntry);
         InitializeListHead(&Transfer->ListEntry);
-        XHCI_CompleteDeferredTransferLocked(Extension, Transfer, USBD_STATUS_CANCELED);
+        KeReleaseSpinLock(&Extension->DeferredTransferLock, OldIrql);
+
+        XHCI_CompleteDeferredTransfer(Extension, Transfer, USBD_STATUS_CANCELED);
     }
-    KeReleaseSpinLock(&Extension->DeferredTransferLock, OldIrql);
 
     XHCI_FreeBouncePool(Extension);
     if (Extension->AllocatedCommonBuffer)
