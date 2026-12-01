@@ -499,6 +499,14 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformation( UINT *args )
     case SystemNumaAvailableMemory:  /* SYSTEM_NUMA_INFORMATION */
     case SystemNumaProximityNodeInformation:  /* SYSTEM_NUMA_PROXIMITY_MAP */
     case SystemBootEnvironmentInformation:  /* SYSTEM_BOOT_ENVIRONMENT_INFORMATION */
+    case SystemDeviceInformation:  /* SYSTEM_DEVICE_INFORMATION */
+    case SystemDpcBehaviorInformation:  /* SYSTEM_DPC_BEHAVIOR_INFORMATION */
+    case SystemExceptionInformation:  /* SYSTEM_EXCEPTION_INFORMATION */
+    case SystemContextSwitchInformation:  /* SYSTEM_CONTEXT_SWITCH_INFORMATION */
+    case SystemProcessorCycleTimeInformation:  /* SYSTEM_PROCESSOR_CYCLE_TIME_INFORMATION */
+    case SystemComPlusPackage:  /* ULONG */
+    case SystemPrioritySeparation:  /* ULONG */
+    case SystemObjectSecurityMode:  /* ULONG */
 #endif
         return NtQuerySystemInformation( class, ptr, len, retlen );
 
@@ -822,6 +830,10 @@ NTSTATUS WINAPI wow64_NtQuerySystemInformationEx( UINT *args )
     switch (class)
     {
     case SystemProcessorIdleCycleTimeInformation:
+#ifdef __REACTOS__
+    case SystemProcessorPerformanceInformation:
+    case SystemProcessorCycleTimeInformation:
+#endif
         return NtQuerySystemInformationEx( class, query, query_len, ptr, len, retlen );
 
     case SystemLogicalProcessorInformationEx:  /* SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX */

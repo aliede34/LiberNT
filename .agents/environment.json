@@ -1,0 +1,3 @@
+{
+  "install": "sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y lld nasm bison flex qemu-system-x86 qemu-system-arm && (test -d \"$HOME/.local/opt/rosbe\" || curl -fsSL https://raw.githubusercontent.com/LiberNT/libernt-build-toolchain/main/rosbe-unix-bootstrap.sh | sh) && sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true && (grep -qxF 'export PATH=\"$HOME/.local/bin:$PATH\"' ~/.bashrc || echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> ~/.bashrc) && python3 -m pip install --no-input mako packaging PyYAML"
+}

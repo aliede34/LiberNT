@@ -242,6 +242,13 @@ typedef struct
 
 typedef struct
 {
+    ULONG Version;
+    ULONG Reserved;
+    ULONG Callback;
+} PROCESS_INSTRUMENTATION_CALLBACK_INFORMATION32;
+
+typedef struct
+{
     ULONG Size;
     PS_CREATE_STATE State;
     union
